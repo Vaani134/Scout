@@ -1,0 +1,1112 @@
+{% extends "base.html" %}
+
+{% block title %}Scout{% endblock %}
+
+{% block extra_head %}{% endblock %}
+
+{% block content %}
+
+<!-- ── Hero / Search bar ── -->
+<div class="hero-panel text-center mb-4 mt-2">
+  <div class="hero-panel text-center mb-2 mt-0 d-flex justify-content-center align-items-center">
+    <img src="{{ url_for('static', filename='images/Scout_logo1.png') }}" alt="Scout"
+      style="height:120px; width:auto; object-fit:contain; display:block;" />
+  </div>
+  <p class="text-muted mb-4">
+    Search product across multiple ERPs
+  </p>
+  {% if databases and databases|length > 1 %}
+  <div class="d-flex justify-content-center mb-3">
+    <form method="GET" action="/search" id="db-switch-form" class="d-flex align-items-center gap-2">
+      <label for="db-switch" class="text-muted mb-0" style="font-size:.9rem;">Database</label>
+      <select id="db-switch" name="db_id" class="form-select form-select-sm" style="min-width:260px;"
+        onchange="document.getElementById('db-switch-form').submit();">
+        <option value="all" {% if not db_id or db_id=='all' %}selected{% endif %}>All Databases</option>
+        {% for db in databases %}
+        <option value="{{ db.id }}" {% if db.id==db_id %}selected{% endif %}>
+          {{ db.name }} (ID {{ db.id }})
+        </option>
+        {% endfor %}
+      </select>
+      <input type="hidden" name="q" value="{{ query }}" />
+      <input type="hidden" name="page" value="1" />
+      <input type="hidden" name="limit" value="{{ limit }}" />
+      <input type="hidden" name="sort" value="{{ sort }}" />
+      <input type="hidden" name="category" value="{{ category }}" />
+      <input type="hidden" name="min_price" value="{{ min_price }}" />
+      <input type="hidden" name="max_price" value="{{ max_price }}" />
+    </form>
+  </div>
+  {% endif %}
+
+  <form method="GET" action="/search" class="search-wrapper" id="search-form" onsubmit="showLoading()">
+    <input type="hidden" name="db_id" value="{{ db_id }}" />
+    <div class="input-group shadow-sm">
+      <input type="text" name="q" id="searchInput" class="form-control search-input"
+        placeholder="Search products, brands, categories…" value="{{ query }}" autocomplete="off" autofocus />
+      <!-- Camera icon: opens image file picker -->
+      <button type="button" class="btn btn-outline-secondary" id="btn-image-search" title="Search by image">
+        <i class="bi bi-camera" id="img-btn-icon"></i>
+      </button>
+      <button class="btn btn-primary search-btn" type="submit">
+        <i class="bi bi-search me-1"></i>Search
+      </button>
+    </div>
+    <!-- Hidden file input — triggered by the camera button -->
+    <input type="file" id="image-file-input" accept="image/*" style="display:none;" />
+    <!-- Preserve current filter/sort/limit state across searches -->
+    <input type="hidden" name="limit" value="{{ limit }}" />
+    <input type="hidden" name="sort" value="{{ sort }}" />
+    <input type="hidden" name="category" value="{{ category }}" />
+    <input type="hidden" name="min_price" value="{{ min_price }}" />
+    <input type="hidden" name="max_price" value="{{ max_price }}" />
+  </form>
+
+  <!-- Image search status: shown while uploading / on error -->
+  <div id="img-search-status" class="mt-2 justify-content-center align-items-center gap-2">
+    <span id="img-status-icon"></span>
+    <span id="img-status-text" class="text-muted"></span>
+  </div>
+
+  <!--
+    Image preview panel — only rendered when an image search is active (img=1).
+  -->
+  {% if request.args.get('img') == '1' %}
+  <div id="img-preview-panel" class="d-flex align-items-center gap-3 rounded-3 mt-3"
+    style="background: var(--surface-soft); border:1px solid var(--border);">
+    <img id="img-preview-thumb" src="" alt="Searched image" />
+    <div class="img-preview-body d-flex align-items-center gap-2 text-wrap">
+      <span class="fw-semibold text-primary" style="font-size:.85rem;">
+        <i class="bi bi-camera-fill me-1"></i>Searching by image
+      </span>
+      <span class="text-muted" style="font-size:.85rem;">—</span>
+      <strong id="img-detected-label" style="font-size:.85rem;" class="text-muted"></strong>
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-secondary btn-clear-image ms-auto" id="btn-clear-image"
+      title="Clear image search">
+      <i class="bi bi-x me-1"></i>Clear
+    </button>
+  </div>
+  {% else %}
+  {# Hidden placeholders so JS refs don't break #}
+  <div id="img-preview-panel" style="display:none;">
+    <img id="img-preview-thumb" src="" alt="" />
+    <div class="img-preview-body"><strong id="img-detected-label"></strong></div>
+    <button type="button" id="btn-clear-image" style="display:none;"></button>
+  </div>
+  {% endif %}
+
+  <!-- Stats pills -->
+  <!-- <div class="stat-grid">
+    <div class="stat-card">
+      <span class="stat-label">Products indexed</span>
+      <span class="stat-value">{{ stats.total_products }}</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">{% if query %}Search results{% else %}Ready to search{% endif %}</span>
+      <span class="stat-value">{% if query %}{{ total_results }}{% else %}Start typing…{% endif %}</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Database count</span>
+      <span class="stat-value">{{ databases | length if databases else 1 }}</span>
+    </div> -->
+</div>
+
+<!-- ── "Did You Mean" banner — hidden for image searches ── -->
+{% if suggestion and suggestion | lower != query | lower and request.args.get('img') != '1' %}
+<div class="mt-3 d-flex justify-content-center">
+  <div class="suggestion-banner d-inline-flex align-items-center gap-2 px-3 py-2 rounded-pill">
+    <i class="bi bi-lightbulb text-primary"></i>
+    <span class="text-muted">Did you mean</span>
+    <a href="/search?db_id={{ db_id }}&q={{ suggestion | urlencode }}&limit={{ limit }}&sort={{ sort }}"
+      class="fw-semibold text-primary text-decoration-none suggestion-link">
+      {{ suggestion }}
+    </a>
+    <span class="text-muted">?</span>
+  </div>
+</div>
+{% endif %}
+
+</div>
+
+<!-- ── Filter / Sort panel (shown when there's a query or filters active) ── -->
+{% if query or category or min_price or max_price %}
+<form method="GET" action="/search" id="filter-form" onsubmit="showLoading()">
+  <input type="hidden" name="db_id" value="{{ db_id }}" />
+  <input type="hidden" name="q" value="{{ query }}" />
+  <input type="hidden" name="page" value="1" />
+  <input type="hidden" name="limit" value="{{ limit }}" />
+
+  <details class="filter-panel-details open">
+    <summary>
+      <div>
+        <p class="filter-panel-summary-title mb-0">Filters & sorting</p>
+        <p class="filter-panel-summary-meta mb-0">Refine results by category, price, and sort order.</p>
+      </div>
+      <span class="text-muted">Tap to collapse</span>
+    </summary>
+
+    <div class="filter-panel">
+      <div class="row g-2 align-items-end">
+
+        <!-- Category filter -->
+        <div class="col-12 col-sm-6 col-md-3">
+          <label class="form-label"><i class="bi bi-tags me-1"></i>Category</label>
+          <select name="category" class="form-select form-select-sm" onchange="this.form.submit(); showLoading();">
+            <option value="">All categories</option>
+            {% for cat in categories %}
+            <option value="{{ cat }}" {% if cat==category %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <!-- Min price -->
+        <div class="col-6 col-sm-3 col-md-2">
+          <label class="form-label"><i class="bi bi-currency-dollar me-1"></i>Min Price</label>
+          <input type="number" name="min_price" class="form-control form-control-sm" placeholder="0" min="0" step="0.01"
+            value="{{ min_price }}" />
+        </div>
+
+        <!-- Max price -->
+        <div class="col-6 col-sm-3 col-md-2">
+          <label class="form-label"><i class="bi bi-currency-dollar me-1"></i>Max Price</label>
+          <input type="number" name="max_price" class="form-control form-control-sm" placeholder="Any" min="0"
+            step="0.01" value="{{ max_price }}" />
+        </div>
+
+        <!-- Sort -->
+        <div class="col-6 col-sm-4 col-md-2">
+          <label class="form-label"><i class="bi bi-sort-down me-1"></i>Sort by</label>
+          <select name="sort" class="form-select form-select-sm" onchange="this.form.submit(); showLoading();">
+            <option value="score" {% if sort=='score' %}selected{% endif %}>Best Match</option>
+            <option value="name" {% if sort=='name' %}selected{% endif %}>Name A–Z</option>
+          </select>
+        </div>
+
+        <!-- Results per page -->
+        <div class="col-6 col-sm-4 col-md-2">
+          <label class="form-label"><i class="bi bi-grid me-1"></i>Per page</label>
+          <select name="limit" class="form-select form-select-sm" onchange="this.form.submit(); showLoading();">
+            {% for n in [10, 20, 50] %}
+            <option value="{{ n }}" {% if limit==n %}selected{% endif %}>{{ n }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <!-- Apply / Clear buttons -->
+        <div class="col-12 col-md-1 d-flex gap-2">
+          <button type="submit" class="btn btn-primary btn-sm" onclick="showLoading()">
+            <i class="bi bi-funnel me-1"></i>Apply
+          </button>
+          {% if category or min_price or max_price %}
+          <a href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&sort={{ sort }}&limit={{ limit }}"
+            class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-x"></i>
+          </a>
+          {% endif %}
+        </div>
+
+      </div>
+    </div>
+  </details>
+
+  {% if category or min_price or max_price or sort != 'score' %}
+  <div class="filter-chip-bar">
+    {% if category %}
+    <span class="filter-chip">Category: <strong>{{ category }}</strong>
+      <a
+        href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&limit={{ limit }}&sort={{ sort }}&min_price={{ min_price }}&max_price={{ max_price }}">
+        <i class="bi bi-x"></i>
+      </a>
+    </span>
+    {% endif %}
+    {% if min_price %}
+    <span class="filter-chip">Min: ${{ min_price }}
+      <a
+        href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&category={{ category | urlencode }}&limit={{ limit }}&sort={{ sort }}&max_price={{ max_price }}">
+        <i class="bi bi-x"></i>
+      </a>
+    </span>
+    {% endif %}
+    {% if max_price %}
+    <span class="filter-chip">Max: ${{ max_price }}
+      <a
+        href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&category={{ category | urlencode }}&limit={{ limit }}&sort={{ sort }}&min_price={{ min_price }}">
+        <i class="bi bi-x"></i>
+      </a>
+    </span>
+    {% endif %}
+    {% if sort != 'score' %}
+    <span class="filter-chip">Sort: {{ sort | title }}
+      <a
+        href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&category={{ category | urlencode }}&limit={{ limit }}&min_price={{ min_price }}&max_price={{ max_price }}">
+        <i class="bi bi-x"></i>
+      </a>
+    </span>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+
+  <!-- ── No query state ── -->
+  <!-- {% if not query %}
+<div class="empty-state text-center py-5">
+  <i class="bi bi-search"></i>
+  <p class="mt-3 fs-5">Type something above to start searching.</p>
+  <div class="mt-4 d-flex justify-content-center gap-2 flex-wrap">
+    {% for hint in ["hookah", "grinder", "marlboro", "glass pipe", "energy drink"] %}
+    <a href="/search?db_id={{ db_id }}&q={{ hint }}" class="btn btn-outline-secondary btn-sm rounded-pill">
+      {{ hint }}
+    </a>
+    {% endfor %}
+  </div>
+</div> -->
+
+  <!-- ── No results ── -->
+  {% elif results|length == 0 %}
+  <div class="empty-state text-center py-5">
+    <i class="bi bi-emoji-frown"></i>
+    <p class="mt-3 fs-5">No products matched <strong>"{{ query }}"</strong>.</p>
+    <p class="small text-muted">Try a shorter keyword, check the spelling, or remove filters.</p>
+    {% if category or min_price or max_price %}
+    <a href="/search?db_id={{ db_id }}&q={{ query | urlencode }}" class="btn btn-outline-primary btn-sm mt-3">
+      <i class="bi bi-x-circle me-1"></i>Clear filters
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- ── Results grid ── -->
+  {% else %}
+
+  <!-- Score legend + result count -->
+  <div class="d-flex gap-3 mb-3 flex-wrap align-items-center justify-content-between">
+    <div class="d-flex gap-2 align-items-center flex-wrap">
+      <small class="text-muted">Match quality:</small>
+      <span class="badge badge-high rounded-pill px-3">✅ High ≥ 70</span>
+      <span class="badge badge-medium rounded-pill px-3">🔵 Good ≥ 50</span>
+      <span class="badge badge-low rounded-pill px-3">🟡 Possible ≥ 35</span>
+    </div>
+    <small class="text-muted">
+      Showing {{ (page - 1) * limit + 1 }}–{{ [(page - 1) * limit + results|length, total_results] | min }}
+      of {{ total_results }} results
+      {% if total_pages > 1 %}(page {{ page }} of {{ total_pages }}){% endif %}
+    </small>
+  </div>
+
+  <!-- Loading message (shown during search) -->
+  <div id="search-loading-message" class="text-center mb-3" style="display:none;">
+    <span class="text-muted">🔍 Searching products...</span>
+  </div>
+
+  <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-4 g-4" id="results-grid">
+    <!-- Skeleton cards (shown during loading) -->
+    <div id="skeleton-container" style="display:none;">
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+      <div class="col"><div class="skeleton-product-card"><div class="skeleton-product-img"></div><div class="skeleton-product-body"><div class="skeleton-product-title"></div><div class="skeleton-product-badge"></div><div class="skeleton-product-meta"></div><div class="skeleton-product-price"></div></div></div></div>
+    </div>
+
+    {% for p in results %}
+    <div class="col">
+      {% set img = (p.main_image or p.image) | img_url(p.source_db_id) %}
+      {% set cart_id = (p.source_db_id | string) + '_' + ((p.source_product_id or p.id) | string) %}
+      <div class="card product-card h-100 shadow-sm position-relative" id="card-{{ p.id }}">
+
+        <!-- Download Cart: checkbox overlay (top-right of image) -->
+        {% if img %}
+        <div class="dc-card-checkbox-wrap">
+          <input type="checkbox" class="dc-checkbox" data-cart-id="{{ cart_id }}" data-name="{{ p.name | e }}"
+            data-sku="{{ (p.sku or '') | e }}" data-image-url="{{ img | e }}"
+            data-source-db="{{ (p.database_name or ('DB ' ~ p.source_db_id)) | e }}"
+            data-product-url="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}"
+            title="Add to Download Cart" aria-label="Add {{ p.name | e }} to Download Cart"
+            onclick="event.stopPropagation(); handleCartCheckbox(this)" />
+        </div>
+        {% endif %}
+
+        <!-- Product image -->
+        <a href="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}" class="product-modal-trigger"
+          data-db-id="{{ p.source_db_id }}" data-product-id="{{ p.source_product_id or p.id }}"
+          data-fallback-url="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}"
+          onclick="openProductModal(event, this)">
+          {% if img %}
+          <img src="{{ img }}" alt="{{ p.name }}" class="product-img"
+            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+          <div class="product-img-placeholder" style="display:none;">
+            <i class="bi bi-image"></i>
+          </div>
+          {% else %}
+          <div class="product-img-placeholder">
+            <i class="bi bi-box-seam"></i>
+          </div>
+          {% endif %}
+        </a>
+
+        <div class="card-body d-flex flex-column">
+
+          <!-- Name (highlighted) -->
+          <h6 class="card-title mb-1">
+            <a href="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}"
+              class="text-decoration-none stretched-link-off product-modal-trigger"
+              data-db-id="{{ p.source_db_id }}" data-product-id="{{ p.source_product_id or p.id }}"
+              data-fallback-url="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}"
+              data-product-name="{{ p.name }}" onclick="openProductModal(event, this)">
+              {{ p.name }}
+            </a>
+          </h6>
+
+          <!-- Brand / Category -->
+          <div class="mb-2">
+            {% if p.brand_name %}
+            <span class="badge bg-secondary me-1">{{ p.brand_name }}</span>
+            {% endif %}
+            {% if p.category_name %}
+            <span class="badge bg-secondary">{{ p.category_name }}</span>
+            {% endif %}
+          </div>
+          {% if is_global %}
+          <small class="text-muted mb-2 d-block">Source: {{ p.database_name or ('DB ' ~ p.source_db_id) }}</small>
+          {% endif %}
+
+          <!-- SKU -->
+          {% if p.sku %}
+          <small class="text-muted mb-2">SKU: {{ p.sku }}</small>
+          {% endif %}
+
+          <!-- Price -->
+          {% if p.sales_price %}
+          <p class="fw-bold text-success mb-1">${{ "%.2f"|format(p.sales_price) }}</p>
+          {% elif p.srp %}
+          <p class="fw-bold text-secondary mb-1">${{ "%.2f"|format(p.srp) }}</p>
+          {% endif %}
+
+          <!-- Out of stock badge -->
+          {% if p.out_of_stock %}
+          <span class="badge bg-danger mb-2">Out of Stock</span>
+          {% endif %}
+
+          <div class="mt-auto">
+            <!-- Score bar -->
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <small class="text-muted">Match</small>
+              <span class="badge badge-{{ p.score_label }} rounded-pill">
+                {{ p.score_pct }}%
+              </span>
+            </div>
+            <div class="score-bar-track">
+              <div class="score-bar-fill {{ p.score_label }}" data-pct="{{ p.score_pct }}"></div>
+            </div>
+
+            <!-- Field scores (collapsible) -->
+            {% if p.field_scores %}
+            <details class="mt-2">
+              <summary class="text-muted" style="font-size:.75rem; cursor:pointer;">
+                Field scores
+              </summary>
+              <div class="mt-1">
+                {% for field, fscore in p.field_scores.items() %}
+                <div class="d-flex justify-content-between" style="font-size:.72rem;">
+                  <span class="text-muted">{{ field.replace('_', ' ') }}</span>
+                  <span>{{ fscore }}</span>
+                </div>
+                {% endfor %}
+              </div>
+            </details>
+            {% endif %}
+
+            <!-- Detail link -->
+            <a href="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}"
+              class="btn btn-outline-primary btn-sm w-100 mt-2 product-modal-trigger" data-db-id="{{ p.source_db_id }}"
+              data-product-id="{{ p.source_product_id or p.id }}"
+              data-fallback-url="/product/{{ p.source_db_id }}/{{ p.source_product_id or p.id }}"
+              onclick="openProductModal(event, this)">
+              <i class="bi bi-eye me-1"></i>View Details
+            </a>
+
+
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- ── Pagination controls ── -->
+  {% if total_pages > 1 %}
+  <nav class="mt-4 d-flex justify-content-center" aria-label="Search results pages">
+    <ul class="pagination">
+
+      <!-- Previous -->
+      <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+        <a class="page-link"
+          href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&page={{ page - 1 }}&limit={{ limit }}&sort={{ sort }}&category={{ category | urlencode }}&min_price={{ min_price }}&max_price={{ max_price }}"
+          onclick="showLoading()">
+          <i class="bi bi-chevron-left"></i>
+        </a>
+      </li>
+
+      <!-- Page numbers (show up to 7 pages around current) -->
+      {% set start_page = [1, page - 3] | max %}
+      {% set end_page = [total_pages, page + 3] | min %}
+
+      {% if start_page > 1 %}
+      <li class="page-item">
+        <a class="page-link"
+          href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&page=1&limit={{ limit }}&sort={{ sort }}&category={{ category | urlencode }}&min_price={{ min_price }}&max_price={{ max_price }}"
+          onclick="showLoading()">1</a>
+      </li>
+      {% if start_page > 2 %}
+      <li class="page-item disabled"><span class="page-link">…</span></li>
+      {% endif %}
+      {% endif %}
+
+      {% for p_num in range(start_page, end_page + 1) %}
+      <li class="page-item {% if p_num == page %}active{% endif %}">
+        <a class="page-link"
+          href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&page={{ p_num }}&limit={{ limit }}&sort={{ sort }}&category={{ category | urlencode }}&min_price={{ min_price }}&max_price={{ max_price }}"
+          onclick="showLoading()">{{ p_num }}</a>
+      </li>
+      {% endfor %}
+
+      {% if end_page < total_pages %} {% if end_page < total_pages - 1 %} <li class="page-item disabled"><span
+          class="page-link">…</span></li>
+        {% endif %}
+        <li class="page-item">
+          <a class="page-link"
+            href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&page={{ total_pages }}&limit={{ limit }}&sort={{ sort }}&category={{ category | urlencode }}&min_price={{ min_price }}&max_price={{ max_price }}"
+            onclick="showLoading()">{{ total_pages }}</a>
+        </li>
+        {% endif %}
+
+        <!-- Next -->
+        <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+          <a class="page-link"
+            href="/search?db_id={{ db_id }}&q={{ query | urlencode }}&page={{ page + 1 }}&limit={{ limit }}&sort={{ sort }}&category={{ category | urlencode }}&min_price={{ min_price }}&max_price={{ max_price }}"
+            onclick="showLoading()">
+            <i class="bi bi-chevron-right"></i>
+          </a>
+        </li>
+
+    </ul>
+  </nav>
+  {% endif %}
+
+  {% endif %}{# end results block #}
+
+  {% endblock %}
+
+  {% block extra_scripts %}
+
+  <!-- ── Product Detail Modal ─────────────────────────────────────────────── -->
+  <div class="modal fade" id="product-modal" tabindex="-1" aria-labelledby="product-modal-label" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+      <div class="modal-content">
+
+        <!-- Header -->
+        <div class="modal-header border-0 pb-0">
+          <h5 class="modal-title fw-bold" id="product-modal-label">Product Details</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+
+        <!-- Body — swaps between spinner / error / content -->
+        <div class="modal-body pt-2" id="product-modal-body">
+          <!-- Spinner (shown while loading) -->
+          <div id="pmodal-spinner" class="modal-spinner">
+            <div class="spinner-border text-primary" role="status" style="width:2.5rem;height:2.5rem;"></div>
+            <span class="text-muted">Loading product details…</span>
+          </div>
+          <!-- Error state -->
+          <div id="pmodal-error" class="modal-error" style="display:none;">
+            <i class="bi bi-exclamation-triangle-fill fs-1"></i>
+            <p class="mb-0 fw-semibold" id="pmodal-error-msg">Could not load product details.</p>
+            <a id="pmodal-fallback-link" href="#" class="btn btn-outline-primary btn-sm mt-1">
+              <i class="bi bi-box-arrow-up-right me-1"></i>Open product page
+            </a>
+          </div>
+          <!-- Content (hidden until loaded) -->
+          <div id="pmodal-content" style="display:none;">
+            <div class="row g-3">
+              <!-- Image -->
+              <div class="col-md-4 text-center">
+                <img id="pmodal-img" src="" alt="" class="modal-product-img" onerror="this.style.display='none';
+                            document.getElementById('pmodal-img-placeholder').style.display='flex';" />
+                <div id="pmodal-img-placeholder" class="modal-product-img-placeholder" style="display:none;">
+                  <i class="bi bi-box-seam"></i>
+                </div>
+              </div>
+              <!-- Details -->
+              <div class="col-md-8">
+                <h4 class="fw-bold mb-1" id="pmodal-name"></h4>
+                <!-- Badges -->
+                <div class="mb-2 d-flex flex-wrap gap-1" id="pmodal-badges"></div>
+                <!-- Price -->
+                <div class="mb-3" id="pmodal-price"></div>
+                <!-- Description -->
+                <p class="text-muted small mb-3" id="pmodal-description" style="display:none;"></p>
+                <!-- Fields table -->
+                <table class="table table-sm table-bordered mb-0" id="pmodal-table">
+                  <tbody id="pmodal-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="modal-footer border-0 pt-0" id="product-modal-footer" style="display:none;">
+          <button type="button" class="btn btn-outline-secondary btn-sm btn-add-to-cart" id="pmodal-add-to-cart">
+            <i class="bi bi-cart-plus me-1"></i>Add to Cart
+          </button>
+          <a id="pmodal-open-page" href="#" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener">
+            <i class="bi bi-box-arrow-up-right me-1"></i>Open full page
+          </a>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ── Loading indicator ──────────────────────────────────────────────────────
+    function showLoading() {
+      const loadingMessage = document.getElementById("search-loading-message");
+      const skeletonContainer = document.getElementById("skeleton-container");
+      const resultsGrid = document.getElementById("results-grid");
+      
+      if (loadingMessage) loadingMessage.style.display = "block";
+      if (skeletonContainer) skeletonContainer.style.display = "contents";
+      
+      // Hide actual results during loading
+      const resultCards = resultsGrid.querySelectorAll('.col:not(#skeleton-container)');
+      resultCards.forEach(card => card.style.display = "none");
+    }
+
+    // Hide skeleton on page load (results are already rendered)
+    document.addEventListener("DOMContentLoaded", () => {
+      const skeletonContainer = document.getElementById("skeleton-container");
+      const loadingMessage = document.getElementById("search-loading-message");
+      if (skeletonContainer) skeletonContainer.style.display = "none";
+      if (loadingMessage) loadingMessage.style.display = "none";
+    });
+
+    // ── Download Cart helpers for product cards ─────────────────────────────────
+    // Reads all product data from data-* attributes — no inline JS objects,
+    // no HTML-encoding issues.
+    function handleCartCheckbox(el) {
+      if (!window.DownloadCart) return;
+
+      // Check authentication first
+      checkAuthBeforeCartAction(() => {
+        const cartId = el.dataset.cartId || "";
+        const name = el.dataset.name || "";
+        const sku = el.dataset.sku || "";
+        const imageUrl = el.dataset.imageUrl || "";
+        const sourceDb = el.dataset.sourceDb || "";
+        const productUrl = el.dataset.productUrl || "";
+
+        if (!cartId) { console.warn("[Cart] handleCartCheckbox: missing data-cart-id"); return; }
+
+        const inCart = window.DownloadCart.has(cartId);
+        if (inCart) {
+          window.DownloadCart.remove(cartId);
+          _syncCardState(cartId, false);
+        } else {
+          const result = window.DownloadCart.add({ id: cartId, name, sku, imageUrl, sourceDb, productUrl });
+          _syncCardState(cartId, result === true);
+        }
+      });
+    }
+
+    // Check authentication before cart actions
+    async function checkAuthBeforeCartAction(callback) {
+      try {
+        const resp = await fetch('/api/auth/me');
+        if (resp.ok) {
+          callback();
+        } else {
+          showAuthModal('Please login to continue');
+        }
+      } catch {
+        showAuthModal('Please login to continue');
+      }
+    }
+
+    // Show auth modal with message
+    function showAuthModal(message) {
+      const modal = new bootstrap.Modal(document.getElementById('auth-modal'));
+      document.getElementById('login-error').textContent = message;
+      document.getElementById('login-error').style.display = 'block';
+      modal.show();
+    }
+
+    // Keep checkbox + "Add to Cart" button in sync for a given cart id
+    function _syncCardState(cartId, inCart) {
+      const escaped = CSS.escape(cartId);
+      document.querySelectorAll(`.dc-checkbox[data-cart-id="${escaped}"]`).forEach(cb => {
+        cb.checked = inCart;
+      });
+      document.querySelectorAll(`.btn-add-to-cart[data-cart-id="${escaped}"]`).forEach(btn => {
+        btn.classList.toggle("btn-in-cart", inCart);
+        btn.innerHTML = inCart
+          ? `<i class="bi bi-cart-check-fill me-1"></i>In Cart`
+          : `<i class="bi bi-cart-plus me-1"></i>Add to Cart`;
+      });
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // PRODUCT DETAIL MODAL
+    // ═══════════════════════════════════════════════════════════════════════════
+    (function () {
+      const modalEl = document.getElementById("product-modal");
+      const bsModal = new bootstrap.Modal(modalEl, { backdrop: true });
+
+      const spinner = document.getElementById("pmodal-spinner");
+      const errorDiv = document.getElementById("pmodal-error");
+      const errorMsg = document.getElementById("pmodal-error-msg");
+      const fallbackA = document.getElementById("pmodal-fallback-link");
+      const content = document.getElementById("pmodal-content");
+      const footer = document.getElementById("product-modal-footer");
+
+      // ── Helpers ──────────────────────────────────────────────────────────────
+      function esc(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function showSpinner() {
+        spinner.style.display = "";
+        errorDiv.style.display = "none";
+        content.style.display = "none";
+        footer.style.display = "none";
+        document.getElementById("product-modal-label").textContent = "Product Details";
+      }
+
+      function showError(msg, fallbackUrl) {
+        spinner.style.display = "none";
+        errorDiv.style.display = "";
+        content.style.display = "none";
+        footer.style.display = "none";
+        errorMsg.textContent = msg || "Could not load product details.";
+        fallbackA.href = fallbackUrl || "#";
+      }
+
+      function fmt(val) {
+        return val !== null && val !== undefined && val !== "" ? esc(val) : null;
+      }
+
+      function showContent(p, fallbackUrl) {
+        spinner.style.display = "none";
+        errorDiv.style.display = "none";
+        content.style.display = "";
+        footer.style.display = "";
+
+        // Title
+        document.getElementById("product-modal-label").textContent = p.name || "Product Details";
+        document.getElementById("pmodal-name").textContent = p.name || "";
+
+        // Image
+        const imgEl = document.getElementById("pmodal-img");
+        const phEl = document.getElementById("pmodal-img-placeholder");
+        const imageUrl = p.image_url || "";
+        if (imageUrl) {
+          imgEl.src = imageUrl;
+          imgEl.alt = p.name || "";
+          imgEl.style.display = "";
+          phEl.style.display = "none";
+        } else {
+          imgEl.style.display = "none";
+          phEl.style.display = "flex";
+        }
+
+        // Badges
+        const badges = document.getElementById("pmodal-badges");
+        badges.innerHTML = "";
+        if (p.brand_name) badges.innerHTML += `<span class="badge bg-secondary">${esc(p.brand_name)}</span>`;
+        if (p.category_name) badges.innerHTML += `<span class="badge bg-primary">${esc(p.category_name)}</span>`;
+        if (p.group_name) badges.innerHTML += `<span class="badge bg-info">${esc(p.group_name)}</span>`;
+        if (p.out_of_stock) badges.innerHTML += `<span class="badge bg-danger">Out of Stock</span>`;
+        if (p.is_inactive) badges.innerHTML += `<span class="badge bg-warning">Inactive</span>`;
+
+        // Price
+        const priceEl = document.getElementById("pmodal-price");
+        if (p.sales_price) {
+          priceEl.innerHTML = `<span class="fs-4 fw-bold text-success">$${parseFloat(p.sales_price).toFixed(2)}</span>`;
+          if (p.srp && p.srp !== p.sales_price) {
+            priceEl.innerHTML += ` <span class="text-muted text-decoration-line-through ms-2">$${parseFloat(p.srp).toFixed(2)}</span>`;
+          }
+        } else if (p.srp) {
+          priceEl.innerHTML = `<span class="fs-4 fw-bold text-secondary">$${parseFloat(p.srp).toFixed(2)}</span>`;
+        } else {
+          priceEl.innerHTML = `<span class="text-muted">Price not set</span>`;
+        }
+
+        // Description
+        const descEl = document.getElementById("pmodal-description");
+        if (p.product_description) {
+          descEl.textContent = p.product_description;
+          descEl.style.display = "";
+        } else {
+          descEl.style.display = "none";
+        }
+
+        // Fields table
+        const tbody = document.getElementById("pmodal-table-body");
+        const rows = [
+          ["SKU", fmt(p.sku)],
+          ["SKU 2", fmt(p.sku2)],
+          ["Item Code", fmt(p.item_code)],
+          ["Qty / Box", fmt(p.qty_box)],
+          ["Case Qty", fmt(p.case_qty)],
+          ["Variation", fmt(p.group_variation_name)],
+          ["Note", fmt(p.note)],
+          ["Last Updated", fmt(p.updated_at)],
+        ];
+        // Location: only add if at least one field has a value
+        if (p.aisle || p.rack || p.shelf || p.bin) {
+          rows.push(["Location",
+            `Aisle ${esc(p.aisle ?? "—")} &bull; Rack ${esc(p.rack ?? "—")} &bull; Shelf ${esc(p.shelf ?? "—")} &bull; Bin ${esc(p.bin ?? "—")}`
+          ]);
+        }
+        // Image URL — shown as a copyable link when an image exists
+        if (imageUrl) {
+          rows.push(["Image URL",
+            `<a href="${esc(imageUrl)}" target="_blank" rel="noopener"
+              class="text-break"
+              style="font-size:.78rem; word-break:break-all;"
+              title="Open image in new tab">${esc(imageUrl)}</a>`
+          ]);
+        }
+        tbody.innerHTML = rows
+          .filter(([, v]) => v !== null)
+          .map(([label, val]) =>
+            `<tr><th class="w-35" style="white-space:nowrap;background:var(--surface-soft);">${esc(label)}</th><td>${val}</td></tr>`
+          ).join("");
+
+        // Footer links
+        document.getElementById("pmodal-open-page").href = fallbackUrl || "#";
+
+        // ── Add to Cart button in modal footer ───────────────────────────────
+        const cartBtn = document.getElementById("pmodal-add-to-cart");
+        if (cartBtn) {
+          // Clone to remove old listeners
+          const fresh = cartBtn.cloneNode(true);
+          cartBtn.parentNode.replaceChild(fresh, cartBtn);
+
+          const cartId = String(p.source_db_id || "") + "_" + String(p.source_product_id || p.id || "");
+          fresh.dataset.cartId = cartId;
+
+          function _refreshModalBtn() {
+            const isIn = window.DownloadCart && window.DownloadCart.has(cartId);
+            fresh.classList.toggle("btn-in-cart", isIn);
+            fresh.innerHTML = isIn
+              ? `<i class="bi bi-cart-check-fill me-1"></i>In Cart`
+              : `<i class="bi bi-cart-plus me-1"></i>Add to Cart`;
+            fresh.disabled = !p.image_url;
+            if (!p.image_url) fresh.title = "No image available";
+          }
+          _refreshModalBtn();
+
+          fresh.addEventListener("click", () => {
+            if (!window.DownloadCart) return;
+            
+            // Check authentication before cart action
+            checkAuthBeforeCartAction(() => {
+              const isIn = window.DownloadCart.has(cartId);
+              if (isIn) {
+                window.DownloadCart.remove(cartId);
+              } else {
+                if (p.image_url) {
+                  window.DownloadCart.add({
+                    id: cartId,
+                    name: p.name || "",
+                    sku: p.sku || "",
+                    imageUrl: p.image_url,
+                    sourceDb: p.database_name || (p.source_db_id ? "DB " + p.source_db_id : ""),
+                    productUrl: fallbackUrl || "",
+                  });
+                }
+              }
+              _refreshModalBtn();
+            });
+          });
+        }
+      }
+
+      // ── Public: open modal and fetch product ─────────────────────────────────
+      window.openProductModal = function (event, triggerEl) {
+        event.preventDefault();
+
+        const dbId = triggerEl.dataset.dbId;
+        const productId = triggerEl.dataset.productId;
+        const fallbackUrl = triggerEl.dataset.fallbackUrl ||
+          `/product/${dbId}/${productId}`;
+
+        showSpinner();
+        bsModal.show();
+
+        fetch(`/api/product/${dbId}/${productId}`)
+          .then(resp => {
+            if (!resp.ok) {
+              return resp.json().then(d => {
+                throw new Error(d.error || `HTTP ${resp.status}`);
+              }).catch(() => { throw new Error(`HTTP ${resp.status}`); });
+            }
+            return resp.json();
+          })
+          .then(product => {
+            // Record click (fire-and-forget, same as product.html does)
+            fetch(`/api/product/${product.id}/click`, { method: "POST" }).catch(() => { });
+            showContent(product, fallbackUrl);
+          })
+          .catch(err => {
+            showError(
+              `Could not load product details: ${err.message}`,
+              fallbackUrl
+            );
+          });
+      };
+
+      // ── ESC key is handled natively by Bootstrap's modal ────────────────────
+      // (bootstrap.Modal already closes on Escape and outside-click by default)
+
+    })();
+
+    // ── Highlight query terms in product names ─────────────────────────────────
+    document.addEventListener("DOMContentLoaded", () => {
+      document.querySelectorAll(".score-bar-fill[data-pct]").forEach(function (el) {
+        el.style.width = el.getAttribute("data-pct") + "%";
+      });
+
+      // Sync cart state from localStorage on page load
+      if (window.DownloadCart) {
+        window.DownloadCart.onUpdate(() => { });  // ensures badge is live
+        // Sync all card checkboxes and buttons with what's already in the cart
+        document.querySelectorAll(".dc-checkbox[data-cart-id]").forEach(cb => {
+          cb.checked = window.DownloadCart.has(cb.dataset.cartId);
+        });
+        document.querySelectorAll(".btn-add-to-cart[data-cart-id]").forEach(btn => {
+          const inCart = window.DownloadCart.has(btn.dataset.cartId);
+          btn.classList.toggle("btn-in-cart", inCart);
+          btn.innerHTML = inCart
+            ? `<i class="bi bi-cart-check-fill me-1"></i>In Cart`
+            : `<i class="bi bi-cart-plus me-1"></i>Add to Cart`;
+        });
+      }
+
+      const query = (document.getElementById("searchInput") || { value: "" }).value || "";
+      if (!query) return;
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      document.querySelectorAll(".card-title a").forEach(el => {
+        let html = el.textContent;
+        terms.forEach(term => {
+          const re = new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
+          html = html.replace(re, '<mark style="background:var(--warning);color:var(--text);padding:0 0.1rem;">$1</mark>');
+        });
+        el.innerHTML = html;
+      });
+    });
+    // ══════════════════════════════════════════════════════════════════════════
+    // IMAGE SEARCH — Google Lens style
+    //
+    // Upload flow:
+    //   1. Camera click → file picker
+    //   2. FileReader reads image → base64 stored in sessionStorage
+    //   3. POST /api/image-search → get query_generated
+    //   4. Store {dataUrl, label, query} in sessionStorage
+    //   5. Redirect to /search?q=<query>&img=1
+    //      — search bar stays EMPTY (no query pollution)
+    //      — img=1 suppresses "Did You Mean" server-side
+    //
+    // Results page restore flow (runs on DOMContentLoaded):
+    //   6. Read sessionStorage → show image preview panel
+    //   7. Display "Detected: <label>" below thumbnail
+    //   8. Clear button → wipe sessionStorage → navigate to /search
+    // ══════════════════════════════════════════════════════════════════════════
+    (function () {
+      const SESSION_KEY = "imgSearch";
+
+      // ── DOM refs ─────────────────────────────────────────────────────────────
+      const btnImg = document.getElementById("btn-image-search");
+      const fileInput = document.getElementById("image-file-input");
+      const statusEl = document.getElementById("img-search-status");
+      const statusIcon = document.getElementById("img-status-icon");
+      const statusText = document.getElementById("img-status-text");
+      const btnIcon = document.getElementById("img-btn-icon");
+      const previewPanel = document.getElementById("img-preview-panel");
+      const previewThumb = document.getElementById("img-preview-thumb");
+      const detectedLabel = document.getElementById("img-detected-label");
+      const btnClear = document.getElementById("btn-clear-image");
+      const searchInput = document.getElementById("searchInput");
+      const currentDbId = "{{ db_id }}";
+
+      if (!btnImg) return;
+
+      // ── Helpers ───────────────────────────────────────────────────────────────
+      function setStatus(iconHtml, text, color) {
+        statusIcon.innerHTML = iconHtml;
+        statusText.textContent = text;
+        statusText.style.color = color || "";
+        statusEl.classList.add("show");
+      }
+
+      function clearStatus() {
+        statusEl.classList.remove("show");
+      }
+
+      function setBtnLoading(on) {
+        btnImg.disabled = on;
+        btnIcon.className = on ? "spinner-border spinner-border-sm" : "bi bi-camera";
+      }
+
+      function readFileAsDataUrl(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = e => resolve(e.target.result);
+          reader.onerror = () => reject(new Error("Could not read file"));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function saveSession(dataUrl, label, query) {
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ dataUrl, label, query }));
+        } catch { /* storage full — silently skip preview */ }
+      }
+
+      function loadSession() {
+        try {
+          const raw = sessionStorage.getItem(SESSION_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch { return null; }
+      }
+
+      function clearSession() {
+        sessionStorage.removeItem(SESSION_KEY);
+      }
+
+      // ── Restore preview on results page ──────────────────────────────────────
+      // Runs every page load. If sessionStorage has image data AND the URL
+      // contains img=1, show the preview panel and hide the search input value.
+      const urlParams = new URLSearchParams(window.location.search);
+      const isImageSearch = urlParams.get("img") === "1";
+
+      if (isImageSearch) {
+        const session = loadSession();
+        if (session && session.dataUrl) {
+          // Show preview panel
+          previewThumb.src = session.dataUrl;
+          detectedLabel.textContent = session.label || session.query || "—";
+          previewPanel.classList.add("show");
+
+          // Keep search bar empty — do NOT put the generated query in the input
+          if (searchInput) searchInput.value = "";
+        } else {
+          // img=1 but no session data (e.g. page refresh) — clean up URL
+          clearSession();
+        }
+      } else {
+        // Normal text search — clear any leftover image session
+        clearSession();
+      }
+
+      // ── Clear button ──────────────────────────────────────────────────────────
+      if (btnClear) {
+        btnClear.addEventListener("click", () => {
+          clearSession();
+          window.location.href = `/search?db_id=${currentDbId}`;
+        });
+      }
+
+      // ── Camera button → open file picker ─────────────────────────────────────
+      btnImg.addEventListener("click", () => {
+        fileInput.value = "";
+        fileInput.click();
+      });
+
+      // ── File selected → upload → redirect ────────────────────────────────────
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files[0];
+        if (!file) return;
+
+        if (!file.type.startsWith("image/")) {
+          setStatus(
+            '<i class="bi bi-x-circle-fill text-danger"></i>',
+            "Please select an image file (JPEG, PNG, WEBP, GIF).",
+            "var(--danger)"
+          );
+          return;
+        }
+
+        setBtnLoading(true);
+        clearStatus();
+        setStatus(
+          '<span class="spinner-border spinner-border-sm text-primary"></span>',
+          `Analysing "${file.name}"…`,
+          "var(--muted)"
+        );
+
+        try {
+          // Read image for preview BEFORE the API call so we have it ready
+          const dataUrl = await readFileAsDataUrl(file);
+
+          // POST to image search API — field name "image"
+          const formData = new FormData();
+          formData.append("image", file);
+          formData.append("db_id", String(currentDbId));
+
+          const resp = await fetch("/api/image-search", {
+            method: "POST",
+            body: formData,
+          });
+          const data = await resp.json();
+
+          if (!resp.ok) throw new Error(data.error || `Server error ${resp.status}`);
+
+          const generatedQuery = (data.query_generated || "").trim();
+          const detectedLabelText = (data.labels && data.labels.length)
+            ? data.labels.slice(0, 3).join(", ")
+            : generatedQuery;
+
+          if (!generatedQuery || generatedQuery === "product") {
+            setStatus(
+              '<i class="bi bi-exclamation-circle text-warning"></i>',
+              "Couldn't identify the image. Try a clearer photo.",
+              "var(--warning)"
+            );
+            setBtnLoading(false);
+            return;
+          }
+
+          // Persist preview data so the results page can restore it
+          saveSession(dataUrl, detectedLabelText, generatedQuery);
+
+          setStatus(
+            '<i class="bi bi-check-circle-fill text-success"></i>',
+            `Detected: "${detectedLabelText}" — loading results…`,
+            "var(--success)"
+          );
+
+          // Redirect — search bar stays EMPTY, img=1 suppresses "Did You Mean"
+          showLoading();
+          window.location.href =
+            `/search?db_id=${currentDbId}&q=${encodeURIComponent(generatedQuery)}&img=1`;
+
+        } catch (err) {
+          setStatus(
+            '<i class="bi bi-x-circle-fill text-danger"></i>',
+            `Image search failed: ${err.message}`,
+            "var(--danger)"
+          );
+          setBtnLoading(false);
+        }
+      });
+    })();
+  </script>
+  {% endblock %}

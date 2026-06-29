@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.env
+.vscode/
+fuzzy_search_app/db_settings.json
+*.db-wal
+*.db-shm
+# Database
+db/local.db
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Environment
+.env
+
+# Engine disk cache (rebuilt automatically — never commit)
+cache/

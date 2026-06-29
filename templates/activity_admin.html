@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+
+{% block title %}Admin Audit Log{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h1 class="h3 mb-1">Admin Audit Log</h1>
+      <p class="text-muted mb-0">Complete system activity monitoring</p>
+    </div>
+  </div>
+
+  <!-- Summary Cards -->
+  <div class="row g-4 mb-4">
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm">
+        <div class="card-body">
+          <div class="d-flex align-items-center">
+            <div class="flex-shrink-0">
+              <div class="bg-primary bg-opacity-10 rounded-3 p-3">
+                <i class="bi bi-people-fill text-primary fs-4"></i>
+              </div>
+            </div>
+            <div class="flex-grow-1 ms-3">
+              <h6 class="text-muted mb-1">Total Users</h6>
+              <h4 class="mb-0" id="total-users">—</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm">
+        <div class="card-body">
+          <div class="d-flex align-items-center">
+            <div class="flex-shrink-0">
+              <div class="bg-success bg-opacity-10 rounded-3 p-3">
+                <i class="bi bi-box-arrow-in-right text-success fs-4"></i>
+              </div>
+            </div>
+            <div class="flex-grow-1 ms-3">
+              <h6 class="text-muted mb-1">Today's Logins</h6>
+              <h4 class="mb-0" id="today-logins">—</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm">
+        <div class="card-body">
+          <div class="d-flex align-items-center">
+            <div class="flex-shrink-0">
+              <div class="bg-info bg-opacity-10 rounded-3 p-3">
+                <i class="bi bi-search text-info fs-4"></i>
+              </div>
+            </div>
+            <div class="flex-grow-1 ms-3">
+              <h6 class="text-muted mb-1">Today's Searches</h6>
+              <h4 class="mb-0" id="today-searches">—</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm">
+        <div class="card-body">
+          <div class="d-flex align-items-center">
+            <div class="flex-shrink-0">
+              <div class="bg-warning bg-opacity-10 rounded-3 p-3">
+                <i class="bi bi-download text-warning fs-4"></i>
+              </div>
+            </div>
+            <div class="flex-grow-1 ms-3">
+              <h6 class="text-muted mb-1">Today's Downloads</h6>
+              <h4 class="mb-0" id="today-downloads">—</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-md-3">
+          <label class="form-label fw-semibold">User</label>
+          <select class="form-select" id="filter-user">
+            <option value="all">All Users</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label fw-semibold">Activity Type</label>
+          <select class="form-select" id="filter-activity-type">
+            <option value="all">All</option>
+            <option value="ACCOUNT">Account</option>
+            <option value="SEARCH">Search</option>
+            <option value="DOWNLOAD">Download</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label fw-semibold">Database</label>
+          <select class="form-select" id="filter-database">
+            <option value="all">All</option>
+            <option value="1">DB1</option>
+            <option value="2">DB2</option>
+            <option value="all">Global</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label fw-semibold">Date</label>
+          <select class="form-select" id="filter-date">
+            <option value="">All Time</option>
+            <option value="today">Today</option>
+            <option value="7days">Last 7 Days</option>
+            <option value="30days">Last 30 Days</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Activity Table -->
+  <div class="card border-0 shadow-sm">
+    <div class="card-body">
+      <div id="audit-log-loading" class="text-center py-5">
+        <div class="spinner-border text-primary" role="status"></div>
+        <p class="text-muted mt-2">Loading audit log...</p>
+      </div>
+      <div id="audit-log-content" style="display: none;">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle">
+            <thead class="table-light">
+              <tr>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Activity</th>
+                <th>Description</th>
+                <th>Database</th>
+                <th>Date & Time</th>
+              </tr>
+            </thead>
+            <tbody id="audit-log-table">
+            </tbody>
+          </table>
+        </div>
+        <div id="no-audit-log" class="text-center py-5" style="display: none;">
+          <i class="bi bi-inbox fs-1 text-muted"></i>
+          <p class="text-muted mt-2">No activity records found</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let allAuditLog = [];
+
+async function loadAuditLog() {
+  try {
+    const user = document.getElementById('filter-user').value;
+    const activityType = document.getElementById('filter-activity-type').value;
+    const database = document.getElementById('filter-database').value;
+    const date = document.getElementById('filter-date').value;
+    
+    const params = new URLSearchParams();
+    if (user && user !== 'all') params.append('user', user);
+    if (activityType && activityType !== 'all') params.append('activity_type', activityType);
+    if (database && database !== 'all') params.append('database', database);
+    if (date) params.append('date', date);
+    
+    const resp = await fetch(`/api/auth/admin/audit-log?${params}`);
+    const data = await resp.json();
+    
+    allAuditLog = data.audit_log || [];
+    
+    // Update summary cards
+    document.getElementById('total-users').textContent = data.summary.total_users;
+    document.getElementById('today-logins').textContent = data.summary.today_logins;
+    document.getElementById('today-searches').textContent = data.summary.today_searches;
+    document.getElementById('today-downloads').textContent = data.summary.today_downloads;
+    
+    // Populate user filter
+    const userSelect = document.getElementById('filter-user');
+    const currentValue = userSelect.value;
+    userSelect.innerHTML = '<option value="all">All Users</option>';
+    data.filters.users.forEach(username => {
+      const option = document.createElement('option');
+      option.value = username;
+      option.textContent = username;
+      userSelect.appendChild(option);
+    });
+    userSelect.value = currentValue;
+    
+    displayAuditLog();
+  } catch (error) {
+    console.error('Failed to load audit log:', error);
+  }
+}
+
+function displayAuditLog() {
+  document.getElementById('audit-log-loading').style.display = 'none';
+  document.getElementById('audit-log-content').style.display = 'block';
+  
+  const table = document.getElementById('audit-log-table');
+  const noData = document.getElementById('no-audit-log');
+  
+  if (!allAuditLog.length) {
+    table.innerHTML = '';
+    noData.style.display = 'block';
+    return;
+  }
+  
+  noData.style.display = 'none';
+  table.innerHTML = allAuditLog.map(item => `
+    <tr>
+      <td><strong>${escapeHtml(item.username)}</strong></td>
+      <td><span class="badge ${item.user_role === 'admin' ? 'bg-danger' : 'bg-primary'}">${escapeHtml(item.user_role)}</span></td>
+      <td>${getActivityBadge(item.activity_type)}</td>
+      <td><span class="text-truncate d-block" style="max-width: 200px;">${escapeHtml(item.description)}</span></td>
+      <td>${escapeHtml(item.database || '—')}</td>
+      <td><small class="text-muted">${formatTimestamp(item.timestamp)}</small></td>
+    </tr>
+  `).join('');
+}
+
+function getActivityBadge(type) {
+  const badges = {
+    'ACCOUNT': '<span class="badge bg-secondary">Account</span>',
+    'SEARCH': '<span class="badge bg-info">Search</span>',
+    'DOWNLOAD': '<span class="badge bg-warning">Download</span>'
+  };
+  return badges[type] || '<span class="badge bg-light">Other</span>';
+}
+
+function formatTimestamp(timestamp) {
+  if (!timestamp) return '—';
+  const date = new Date(timestamp);
+  return date.toLocaleString();
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+// Event listeners for filters
+document.getElementById('filter-user').addEventListener('change', loadAuditLog);
+document.getElementById('filter-activity-type').addEventListener('change', loadAuditLog);
+document.getElementById('filter-database').addEventListener('change', loadAuditLog);
+document.getElementById('filter-date').addEventListener('change', loadAuditLog);
+
+// Load on page load
+document.addEventListener('DOMContentLoaded', loadAuditLog);
+</script>
+{% endblock %}

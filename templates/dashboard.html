@@ -1,0 +1,764 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Fuzzy Search{% endblock %}
+
+{% block extra_head %}
+<style>
+  .stat-card {
+    border: none;
+    border-radius: .75rem;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+
+  .stat-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .10) !important;
+  }
+
+  .stat-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.5rem;
+  }
+
+  .stat-value {
+    font-size: 2rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .stat-label {
+    font-size: .8rem;
+    color: var(--muted);
+    margin-top: .2rem;
+  }
+
+  .bar-row {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    margin-bottom: .55rem;
+  }
+
+  .bar-label {
+    width: 160px;
+    font-size: .82rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+
+  .bar-track {
+    flex: 1;
+    height: 10px;
+    background: var(--border);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    border-radius: 5px;
+    transition: width .5s ease;
+  }
+
+  .bar-count {
+    width: 40px;
+    text-align: right;
+    font-size: .8rem;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .sync-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .sync-dot.ok {
+    background: var(--success);
+  }
+
+  .sync-dot.error {
+    background: var(--danger);
+  }
+
+  .sync-dot.pending {
+    background: var(--warning);
+  }
+
+  .sync-dot.running {
+    background: var(--accent);
+    animation: pulse-dot .9s ease-in-out infinite;
+  }
+
+  @keyframes pulse-dot {
+
+    0%,
+    100% {
+      opacity: 1;
+    }
+
+    50% {
+      opacity: .35;
+    }
+  }
+</style>
+
+<!-- Chart.js — loaded in <head> so canvases are ready when DOMContentLoaded fires -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+
+<!-- ── Header ── -->
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div>
+    <h2 class="fw-bold mb-0"><i class="bi bi-speedometer2 text-primary me-2"></i>Dashboard</h2>
+    <small class="text-muted">Live data from SQLite cache &bull; Last updated {{ now.strftime('%b %d, %Y %H:%M')
+      }}</small>
+  </div>
+  <form method="GET" action="/" class="d-flex align-items-center gap-2">
+    <label for="dash-db-id" class="text-muted small mb-0">Database</label>
+    <select id="dash-db-id" name="db_id" class="form-select form-select-sm" onchange="this.form.submit()">
+      <option value="all" {% if not selected_db_id or selected_db_id=='all' %}selected{% endif %}>All Databases</option>
+      {% for db in databases %}
+      <option value="{{ db.id }}" {% if db.id==selected_db_id %}selected{% endif %}>
+        {{ db.name }} (ID {{ db.id }})
+      </option>
+      {% endfor %}
+    </select>
+  </form>
+  <div class="d-flex gap-2">
+    <a href="/search?db_id={{ selected_db_id }}" class="btn btn-primary">
+      <i class="bi bi-search me-1"></i>Search Products
+    </a>
+    <button class="btn btn-outline-primary" id="btnDashRebuild" title="Drop old index and rebuild from SQLite"
+      data-rebuild-url="{{ '/api/search/rebuild-global' if selected_db_id == 'all' else '/api/search/rebuild?db_id=' ~ selected_db_id }}">
+      <i class="bi bi-arrow-clockwise me-1"></i>Rebuild Index
+    </button>
+    <a href="/sync" class="btn btn-outline-secondary">
+      <i class="bi bi-arrow-repeat me-1"></i>Sync Data
+    </a>
+  </div>
+</div>
+
+<!-- ── Stat cards row ── -->
+<div class="row g-3 mb-4">
+
+  <!-- Active Products -->
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-primary">{{ total_products | default(0) }}</div>
+          <div class="stat-label">Active Products</div>
+          <small class="text-muted">{{ total_all_products }} total &bull; {{ inactive_products }} inactive</small>
+        </div>
+        <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+          <i class="bi bi-box-seam"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Categories -->
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-success">{{ total_categories | default(0) }}</div>
+          <div class="stat-label">Categories</div>
+          <small class="text-muted">{{ total_groups }} product groups</small>
+        </div>
+        <div class="stat-icon bg-success bg-opacity-10 text-success">
+          <i class="bi bi-tags"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Brands -->
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-warning">{{ total_brands | default(0) }}</div>
+          <div class="stat-label">Brands</div>
+          <small class="text-muted">&nbsp;</small>
+        </div>
+        <div class="stat-icon bg-warning bg-opacity-10 text-warning">
+          <i class="bi bi-award"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Transactions -->
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-info">{{ total_transactions | default(0) }}</div>
+          <div class="stat-label">Transactions</div>
+          <small class="text-muted">&nbsp;</small>
+        </div>
+        <div class="stat-icon bg-info bg-opacity-10 text-info">
+          <i class="bi bi-receipt"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Second row: stock alerts ── -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3 border-danger border-opacity-25">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-danger">{{ out_of_stock | default(0) }}</div>
+          <div class="stat-label">Out of Stock</div>
+        </div>
+        <div class="stat-icon bg-danger bg-opacity-10 text-danger">
+          <i class="bi bi-exclamation-triangle"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3 border-secondary border-opacity-25">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-secondary">{{ inactive_products | default(0) }}</div>
+          <div class="stat-label">Inactive Products</div>
+        </div>
+        <div class="stat-icon bg-secondary bg-opacity-10 text-secondary">
+          <i class="bi bi-slash-circle"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3 border-secondary border-opacity-25">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value text-secondary">{{ not_for_selling | default(0) }}</div>
+          <div class="stat-label">Not for Selling</div>
+          <small class="text-muted">components / modifiers</small>
+        </div>
+        <div class="stat-icon bg-secondary bg-opacity-10 text-secondary">
+          <i class="bi bi-cart-x"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3" id="index-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div style="flex:1; min-width:0;">
+          <div class="stat-value text-primary" id="dash-index-count">{{ eng_stats.total_products | default(0) }}</div>
+          <div class="stat-label">Indexed for Search</div>
+          <div id="dash-rebuild-status" class="mt-1" style="font-size:.72rem; min-height:1rem;"></div>
+        </div>
+        <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+          <i class="bi bi-lightning"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card shadow-sm h-100 p-3">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="stat-value">
+            {% if eng_stats.last_built %}
+            <span style="font-size:1rem;">
+              {{ (now.timestamp() - eng_stats.last_built) | int }}s ago
+            </span>
+            {% else %}
+            <span style="font-size:1rem;">—</span>
+            {% endif %}
+          </div>
+          <div class="stat-label">Index Last Built</div>
+        </div>
+        <div class="stat-icon bg-dark bg-opacity-10">
+          <i class="bi bi-clock-history"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Charts row ── -->
+<div class="row g-4 mb-4">
+
+  <!-- Top Categories bar chart -->
+  <div class="col-md-6">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-body">
+        <h6 class="fw-bold mb-3">
+          <i class="bi bi-tags text-success me-2"></i>Top Categories by Product Count
+        </h6>
+        {% if top_categories %}
+        {% set max_cat = top_categories[0].product_count if top_categories[0].product_count > 0 else 1 %}
+        {% for row in top_categories %}
+        <div class="bar-row">
+          <span class="bar-label" title="{{ row.name }}">{{ row.name }}</span>
+          <div class="bar-track">
+            <div class="bar-fill bg-success" data-pct="{{ ((row.product_count / max_cat) * 100) | round(1) }}">
+            </div>
+          </div>
+          <span class="bar-count">{{ row.product_count }}</span>
+        </div>
+        {% endfor %}
+        {% else %}
+        <p class="text-muted small">No data yet. Run a sync first.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Brands bar chart -->
+  <div class="col-md-6">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-body">
+        <h6 class="fw-bold mb-3">
+          <i class="bi bi-award text-warning me-2"></i>Top Brands by Product Count
+        </h6>
+        {% if top_brands %}
+        {% set max_br = top_brands[0].product_count if top_brands[0].product_count > 0 else 1 %}
+        {% for row in top_brands %}
+        <div class="bar-row">
+          <span class="bar-label" title="{{ row.name }}">{{ row.name }}</span>
+          <div class="bar-track">
+            <div class="bar-fill bg-warning" data-pct="{{ ((row.product_count / max_br) * 100) | round(1) }}">
+            </div>
+          </div>
+          <span class="bar-count">{{ row.product_count }}</span>
+        </div>
+        {% endfor %}
+        {% else %}
+        <p class="text-muted small">No data yet. Run a sync first.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Analytics Charts row ── -->
+<div class="row g-4 mb-4" id="analytics-charts-row">
+
+  <!-- Top Queries — horizontal bar chart -->
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h6 class="fw-bold mb-0">
+            <i class="bi bi-bar-chart-fill text-primary me-2"></i>Top Queries
+          </h6>
+          <small class="text-muted" id="top-queries-updated"></small>
+        </div>
+        <div style="position:relative; height:220px;">
+          <canvas id="chartTopQueries"></canvas>
+        </div>
+        <p class="text-muted small text-center mt-2 mb-0" id="top-queries-empty" style="display:none;">No search history
+          yet.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zero-Result Queries — horizontal bar chart -->
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h6 class="fw-bold mb-0">
+            <i class="bi bi-slash-circle text-danger me-2"></i>Zero-Result Queries
+          </h6>
+          <small class="text-muted" id="zero-queries-updated"></small>
+        </div>
+        <div style="position:relative; height:220px;">
+          <canvas id="chartZeroResults"></canvas>
+        </div>
+        <p class="text-muted small text-center mt-2 mb-0" id="zero-queries-empty" style="display:none;">No zero-result
+          queries recorded.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trending Queries (24 h) — line chart -->
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h6 class="fw-bold mb-0">
+            <i class="bi bi-graph-up-arrow text-success me-2"></i>Trending (24 h)
+          </h6>
+          <small class="text-muted" id="trending-updated"></small>
+        </div>
+        <div style="position:relative; height:220px;">
+          <canvas id="chartTrending"></canvas>
+        </div>
+        <p class="text-muted small text-center mt-2 mb-0" id="trending-empty" style="display:none;">No trending data
+          yet.</p>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Bottom row: sync status ── -->
+<div class="row g-4">
+
+  <!-- Sync status -->
+  <div class="col-md-5">
+    <div class="card shadow-sm border-0 h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h6 class="fw-bold mb-0">
+            <i class="bi bi-arrow-repeat text-primary me-2"></i>Sync Status
+          </h6>
+          <a href="/sync" class="btn btn-sm btn-outline-primary">Manage</a>
+        </div>
+        {% if sync_status %}
+        <table class="table table-sm mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Table</th>
+              <th>Records</th>
+              <th>Status</th>
+              <th>Last Sync</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in sync_status %}
+            <tr>
+              <td><code style="font-size:.75rem;">{{ row.table_name }}</code></td>
+              <td>{{ row.records_synced }}</td>
+              <td>
+                <span class="sync-dot {{ row.status }}"></span>
+                <small>{{ row.status }}</small>
+              </td>
+              <td>
+                <small class="text-muted">
+                  {{ row.last_synced[:16] if row.last_synced else '—' }}
+                </small>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="text-center py-4 text-muted">
+          <i class="bi bi-database-x" style="font-size:2.5rem; opacity:.3;"></i>
+          <p class="mt-2 small">No sync history. Go to Sync page to load data from MySQL.</p>
+          <a href="/sync" class="btn btn-primary btn-sm">Run First Sync</a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+</div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  // Auto-refresh dashboard every 60 seconds
+  setTimeout(() => location.reload(), 60000);
+
+  // ── Rebuild Index button (header + stat card) ──────────────────────────────
+  async function runRebuild() {
+    const btn = document.getElementById("btnDashRebuild");
+    const countEl = document.getElementById("dash-index-count");
+    const statusEl = document.getElementById("dash-rebuild-status");
+    const card = document.getElementById("index-card");
+
+    const prevCount = parseInt(countEl.textContent.replace(/,/g, "")) || 0;
+
+    // Disable button, show spinner
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Rebuilding…`;
+
+    // Card: show "clearing" state
+    card.style.outline = "2px solid var(--warning)";
+    statusEl.innerHTML = `<span class="text-warning">
+      <i class="bi bi-hourglass-split me-1"></i>Clearing ${prevCount.toLocaleString()} products…
+    </span>`;
+
+    try {
+      const rebuildUrl = document.getElementById("btnDashRebuild").dataset.rebuildUrl;
+      const resp = await fetch(rebuildUrl, { method: "POST" });
+      const data = await resp.json();
+      const newCount = data.indexed || 0;
+
+      // Update the stat card count
+      countEl.textContent = newCount.toLocaleString();
+
+      // Card: success state
+      card.style.outline = "2px solid var(--success)";
+      statusEl.innerHTML = `<span class="text-success">
+        <i class="bi bi-check-circle-fill me-1"></i>
+        ${prevCount.toLocaleString()} → <strong>${newCount.toLocaleString()}</strong>
+      </span>`;
+
+      btn.innerHTML = `<i class="bi bi-check-lg me-1"></i>Done`;
+
+      // Reset after 4 seconds
+      setTimeout(() => {
+        card.style.outline = "";
+        statusEl.innerHTML = "";
+        btn.innerHTML = `<i class="bi bi-arrow-clockwise me-1"></i>Rebuild Index`;
+        btn.disabled = false;
+      }, 4000);
+
+    } catch (e) {
+      card.style.outline = "2px solid var(--danger)";
+      statusEl.innerHTML = `<span class="text-danger"><i class="bi bi-x-circle me-1"></i>Failed</span>`;
+      btn.innerHTML = `<i class="bi bi-arrow-clockwise me-1"></i>Rebuild Index`;
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById("btnDashRebuild").addEventListener("click", runRebuild);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ANALYTICS CHARTS
+  // All three charts fetch data from existing API endpoints on page load.
+  // Chart.js 4 is loaded via CDN in <head>.
+  // ══════════════════════════════════════════════════════════════════════════
+
+  // ── Shared Chart.js defaults ───────────────────────────────────────────────
+  Chart.defaults.font.family = "'Inter', 'Segoe UI', system-ui, sans-serif";
+  Chart.defaults.font.size = 11;
+  Chart.defaults.color = "var(--muted)";
+
+  // Truncate long labels so they fit in the chart
+  function truncate(str, max) {
+    return str && str.length > max ? str.slice(0, max - 1) + "…" : (str || "");
+  }
+
+  // ── 1. Top Queries — horizontal bar chart ─────────────────────────────────
+  async function loadTopQueries() {
+    try {
+      const resp = await fetch("/api/search/top?limit=8");
+      const data = await resp.json();
+
+      const emptyEl = document.getElementById("top-queries-empty");
+      const updatedEl = document.getElementById("top-queries-updated");
+      updatedEl.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      if (!data.length) {
+        emptyEl.style.display = "block";
+        return;
+      }
+      emptyEl.style.display = "none";
+
+      const labels = data.map(d => truncate(d.query, 18));
+      const counts = data.map(d => d.search_count);
+
+      new Chart(document.getElementById("chartTopQueries"), {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{
+            label: "Searches",
+            data: counts,
+            backgroundColor: "rgba(37,99,235,0.75)",
+            borderColor: "rgba(37,99,235,1)",
+            borderWidth: 1,
+            borderRadius: 4,
+          }],
+        },
+        options: {
+          indexAxis: "y",          // horizontal bars
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                // Show full query in tooltip even if label is truncated
+                title: (items) => data[items[0].dataIndex]?.query || "",
+                label: (item) => ` ${item.raw.toLocaleString()} searches`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              grid: { display: false },
+              ticks: { precision: 0 },
+            },
+            y: {
+              grid: { display: false },
+              ticks: { font: { size: 10 } },
+            },
+          },
+        },
+      });
+    } catch (e) {
+      console.warn("[Charts] Top queries failed:", e);
+    }
+  }
+
+  // ── 2. Zero-Result Queries — horizontal bar chart ─────────────────────────
+  async function loadZeroResults() {
+    try {
+      const resp = await fetch("/api/search/zero-results?limit=8");
+      const data = await resp.json();
+
+      const emptyEl = document.getElementById("zero-queries-empty");
+      const updatedEl = document.getElementById("zero-queries-updated");
+      updatedEl.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      if (!data.length) {
+        emptyEl.style.display = "block";
+        return;
+      }
+      emptyEl.style.display = "none";
+
+      const labels = data.map(d => truncate(d.query, 18));
+      const counts = data.map(d => d.search_count);
+
+      new Chart(document.getElementById("chartZeroResults"), {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{
+            label: "Attempts",
+            data: counts,
+            backgroundColor: "rgba(220,38,38,0.70)",
+            borderColor: "rgba(220,38,38,1)",
+            borderWidth: 1,
+            borderRadius: 4,
+          }],
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => data[items[0].dataIndex]?.query || "",
+                label: (item) => ` ${item.raw.toLocaleString()} attempts with no results`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              grid: { display: false },
+              ticks: { precision: 0 },
+            },
+            y: {
+              grid: { display: false },
+              ticks: { font: { size: 10 } },
+            },
+          },
+        },
+      });
+    } catch (e) {
+      console.warn("[Charts] Zero results failed:", e);
+    }
+  }
+
+  // ── 3. Trending Queries (24 h) — vertical bar chart ───────────────────────
+  async function loadTrending() {
+    try {
+      const resp = await fetch("/api/search/trending?hours=24&limit=8");
+      const data = await resp.json();
+
+      const emptyEl = document.getElementById("trending-empty");
+      const updatedEl = document.getElementById("trending-updated");
+      updatedEl.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      if (!data.length) {
+        emptyEl.style.display = "block";
+        return;
+      }
+      emptyEl.style.display = "none";
+
+      const labels = data.map(d => truncate(d.query, 12));
+      const counts = data.map(d => d.search_count);
+
+      new Chart(document.getElementById("chartTrending"), {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{
+            label: "Searches (24 h)",
+            data: counts,
+            backgroundColor: counts.map((_, i) =>
+              `rgba(22,163,74,${0.9 - i * 0.08})`   // gradient: brightest = most searched
+            ),
+            borderColor: "rgba(22,163,74,1)",
+            borderWidth: 1,
+            borderRadius: 4,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => data[items[0].dataIndex]?.query || "",
+                label: (item) => ` ${item.raw.toLocaleString()} searches in last 24 h`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { font: { size: 10 }, maxRotation: 30 },
+            },
+            y: {
+              beginAtZero: true,
+              grid: { display: false },
+              ticks: { precision: 0 },
+            },
+          },
+        },
+      });
+    } catch (e) {
+      console.warn("[Charts] Trending failed:", e);
+    }
+  }
+
+  // ── Load all three charts on DOMContentLoaded ─────────────────────────────
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".bar-fill[data-pct]").forEach(function (el) {
+      el.style.width = el.getAttribute("data-pct") + "%";
+    });
+    loadTopQueries();
+    loadZeroResults();
+    loadTrending();
+    
+    // Check if user was redirected due to login_required
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('login_required') === '1') {
+      const nextUrl = urlParams.get('next');
+      if (nextUrl) {
+        sessionStorage.setItem('redirect_after_login', nextUrl);
+      }
+      // Show login modal
+      const modal = new bootstrap.Modal(document.getElementById('auth-modal'));
+      modal.show();
+    }
+  });
+</script>
+{% endblock %}
